@@ -1,4 +1,5 @@
 # loop-hermes — Autonomous Development Loop for Hermes Agent
+[![Gitee](https://img.shields.io/badge/Gitee-mirror-c71d23?logo=gitee)](https://gitee.com/perrylink/loop-hermes)
 
 **Your AI coding agent with a steering wheel.** Turn "I want X" into "X is done" — hands-free, end-to-end, no manual orchestration.
 
