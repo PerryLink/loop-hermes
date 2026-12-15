@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fixed
+
+- README-documented CLI flags `--goal` and `--auto` are now actually accepted (the positional goal and default auto mode remain supported). `--init --goal ...` is no longer rejected, matching the documented Quick Start.
+- `python -m loop_hermes.scheduler --interval N` is now a real CLI entry point (argument parsing, `--state-dir`, `--binary-path`, `--once`). It defaults to running `loop_hermes.cli` with the current Python interpreter, so it works from a source checkout without installing the console script.
+- State writes now actually use the `.lock` protocol: `atomic_write_state()` acquires a lock (atomic `O_CREAT|O_EXCL` creation, short retry, stale-lock cleanup) and releases it in `finally`. Concurrent writers no longer silently race on `state.json`.
+- Removed the duplicate pytest configuration (`pytest.ini` + `[tool.pytest.ini_options]`); pytest now uses the single `pytest.ini` without warning about ignored config.
+- Removed the stale root-level `provider_fallback_manager.py` legacy copy (the packaged implementation lives in `loop_hermes/provider_fallback.py`).
+- Added regression tests for the CLI aliases, scheduler entry point, and lock/atomic-write behavior.
+
 ## [0.1.0] - 2026-06-13
 
 ### 新增 (Added)

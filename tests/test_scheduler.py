@@ -6,6 +6,8 @@ import json
 import tempfile
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from loop_hermes.scheduler import (
@@ -204,3 +206,42 @@ class TestSchedulerConfigGeneration:
         assert "com.loop-hermes.scheduler" in plist
         assert "StartInterval" in plist
         assert "300" in plist
+
+
+class TestSchedulerCli:
+    def test_main_once_uses_current_python_module_runner(self, monkeypatch):
+        """`python -m loop_hermes.scheduler` 默认用当前解释器运行 CLI。"""
+        import sys
+        import loop_hermes.scheduler as sched
+
+        captured = {}
+
+        def fake_once(state_dir, binary_path, extra_args=None):
+            captured["state_dir"] = state_dir
+            captured["binary_path"] = binary_path
+            return 0, {}
+
+        monkeypatch.setattr(sched, "scheduler_loop_once", fake_once)
+        rc = sched.main(["--state-dir", "/tmp/state", "--interval", "5", "--once"])
+        assert rc == 0
+        assert captured["state_dir"] == "/tmp/state"
+        assert captured["binary_path"] == [sys.executable, "-m", "loop_hermes.cli"]
+
+    def test_main_once_custom_binary_path(self, monkeypatch):
+        import loop_hermes.scheduler as sched
+
+        captured = {}
+
+        def fake_once(state_dir, binary_path, extra_args=None):
+            captured["binary_path"] = binary_path
+            return 1, {}
+
+        monkeypatch.setattr(sched, "scheduler_loop_once", fake_once)
+        rc = sched.main(["--once", "--binary-path", "/usr/bin/loop-hermes"])
+        assert rc == 1
+        assert captured["binary_path"] == "/usr/bin/loop-hermes"
+
+    def test_main_invalid_interval_exits(self):
+        import loop_hermes.scheduler as sched
+        with pytest.raises(SystemExit):
+            sched.main(["--interval", "0"])

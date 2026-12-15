@@ -146,3 +146,28 @@ class TestHloopState:
             print_hloop_state(state, json_mode=True)
         except Exception as e:
             pytest.fail(f"print_hloop_state(json_mode=True) raised: {e}")
+
+
+class TestGoalAndModeOptionAliases:
+    def test_parse_goal_option(self):
+        parser = build_parser()
+        args = parser.parse_args(["--goal", "build a weather CLI"])
+        assert args.goal_option == "build a weather CLI"
+        assert resolve_goal(args) == "build a weather CLI"
+
+    def test_parse_auto_flag(self):
+        parser = build_parser()
+        args = parser.parse_args(["--auto", "test"])
+        assert args.auto is True
+        assert resolve_mode(args) == "auto"
+
+    def test_init_with_goal_is_allowed(self):
+        parser = build_parser()
+        args = parser.parse_args(["--init", "--goal", "create a CLI"])
+        assert validate_args(args) == []
+        assert resolve_goal(args) == "create a CLI"
+
+    def test_mode_and_auto_mutually_exclusive(self):
+        parser = build_parser()
+        args = parser.parse_args(["--mode", "safe", "--auto", "test"])
+        assert validate_args(args)

@@ -35,12 +35,13 @@ HLOOP_STATE Block 格式:
 """
 
 import re
+import sys
 import time
 import json
 import logging
 import subprocess
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, Optional, Tuple, Union
 
 logger = logging.getLogger("loop_hermes.scheduler")
 
@@ -207,7 +208,7 @@ def is_termination_condition_met(state: dict) -> Tuple[bool, str]:
 def scheduler_loop(
     state_dir: str,
     interval_seconds: int = 120,
-    binary_path: str = "loop-hermes",
+    binary_path: Union[str, list[str]] = "loop-hermes",
     extra_args: Optional[list] = None,
 ) -> int:
     """外部调度器参考实现 —— sleep loop 模式。
@@ -224,13 +225,19 @@ def scheduler_loop(
     Args:
         state_dir: state.json 所在目录
         interval_seconds: 两次调用之间的等待秒数
-        binary_path: loop-hermes 可执行文件路径（默认 "loop-hermes"）
+        binary_path: loop-hermes 可执行文件路径，或命令前缀列表
+                     （如 ``[sys.executable, "-m", "loop_hermes.cli"]``）
         extra_args: 额外 CLI 参数列表
 
     Returns:
         退出码（0=正常完成, 1=异常终止）
     """
-    args = [binary_path, "--state-dir", state_dir, "--no-pause"]
+    args = (
+        list(binary_path)
+        if isinstance(binary_path, (list, tuple))
+        else [binary_path]
+    )
+    args += ["--state-dir", state_dir, "--no-pause"]
     if extra_args:
         args.extend(extra_args)
 
@@ -292,7 +299,7 @@ def scheduler_loop(
 
 def scheduler_loop_once(
     state_dir: str,
-    binary_path: str = "loop-hermes",
+    binary_path: Union[str, list[str]] = "loop-hermes",
     extra_args: Optional[list] = None,
 ) -> Tuple[int, Dict[str, Any]]:
     """单次调度执行 —— 调用一次 loop-hermes 并返回结果。
@@ -301,13 +308,18 @@ def scheduler_loop_once(
 
     Args:
         state_dir: state.json 所在目录
-        binary_path: loop-hermes 可执行文件路径
+        binary_path: loop-hermes 可执行文件路径，或命令前缀列表
         extra_args: 额外 CLI 参数列表
 
     Returns:
         (exit_code, hloop_state_dict)
     """
-    args = [binary_path, "--state-dir", state_dir, "--no-pause"]
+    args = (
+        list(binary_path)
+        if isinstance(binary_path, (list, tuple))
+        else [binary_path]
+    )
+    args += ["--state-dir", state_dir, "--no-pause"]
     if extra_args:
         args.extend(extra_args)
 
@@ -412,3 +424,79 @@ def generate_launchd_plist(
     <true/>
 </dict>
 </plist>"""
+
+
+# ============================================================================
+# 模块入口: python -m loop_hermes.scheduler --interval 120
+# ============================================================================
+
+
+def main(argv: Optional[list] = None) -> int:
+    """调度器 CLI 入口。
+
+    默认通过当前 Python 解释器运行 ``loop_hermes.cli``，因此从源码目录
+    直接执行 ``python -m loop_hermes.scheduler`` 也可用（无需先安装
+    控制台脚本）。也可用 ``--binary-path`` 指定已安装的 ``loop-hermes``。
+
+    Args:
+        argv: 命令行参数列表（None 则使用 sys.argv）。
+
+    Returns:
+        退出码。
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="loop-hermes-scheduler",
+        description="loop-hermes 内置 sleep-loop 调度器（定期调用 loop-hermes --no-pause）",
+    )
+    parser.add_argument(
+        "--interval", "-i", type=int, default=120,
+        help="两次调用之间的等待秒数（默认: 120）",
+    )
+    parser.add_argument(
+        "--state-dir", default=".hermes/loop-hermes",
+        help="state.json 存储目录（默认: .hermes/loop-hermes）",
+    )
+    parser.add_argument(
+        "--binary-path", default=None,
+        help="loop-hermes 可执行文件路径（默认: 当前 Python 运行 loop_hermes.cli）",
+    )
+    parser.add_argument(
+        "--once", action="store_true",
+        help="只执行一次调度评估后退出",
+    )
+    parser.add_argument(
+        "--verbose", "-v", action="store_true",
+        help="输出 INFO 级别日志",
+    )
+    args = parser.parse_args(argv)
+
+    if args.interval < 1:
+        parser.error("--interval 必须 >= 1")
+
+    if args.verbose:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s [%(levelname)-7s] %(name)s: %(message)s",
+        )
+
+    runner: Union[str, list[str]] = (
+        args.binary_path
+        if args.binary_path
+        else [sys.executable, "-m", "loop_hermes.cli"]
+    )
+
+    if args.once:
+        returncode, _ = scheduler_loop_once(args.state_dir, runner)
+        return returncode
+
+    return scheduler_loop(
+        args.state_dir,
+        interval_seconds=args.interval,
+        binary_path=runner,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(main())

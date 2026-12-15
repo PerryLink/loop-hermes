@@ -92,7 +92,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="协作模式（L1+）：Part 1 决策点等待确认，超时 30min 自动降级",
     )
-    # --auto 是默认行为，无需显式标志
+    mode_group.add_argument(
+        "--auto",
+        action="store_true",
+        help="标准模式（L2，默认）",
+    )
 
     # ---- 配置参数 ----
     parser.add_argument(
@@ -104,6 +108,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--requirement",
+        type=str,
+        default=None,
+        help="需求描述（与位置参数等效）",
+    )
+    parser.add_argument(
+        "--goal",
+        dest="goal_option",
         type=str,
         default=None,
         help="需求描述（与位置参数等效）",
@@ -201,14 +212,12 @@ def validate_args(args: argparse.Namespace) -> List[str]:
     if args.init and args.check:
         errors.append("--init 与 --check 不能同时使用")
 
-    # --mode 与 --safe/--unsafe/--interactive 互斥
-    explicit_flags = [args.safe, args.unsafe, args.interactive]
+    # --mode 与 --safe/--auto/--unsafe/--interactive 互斥
+    explicit_flags = [args.safe, args.auto, args.unsafe, args.interactive]
     if args.mode and any(explicit_flags):
-        errors.append("--mode 与 --safe/--unsafe/--interactive 不能同时使用")
+        errors.append("--mode 与 --safe/--auto/--unsafe/--interactive 不能同时使用")
 
-    # --init 与 goal 互斥
-    if args.init and args.goal:
-        errors.append("--init 不能与 goal 同时提供（init 模式下不需要需求描述）")
+    # --init 可以与 goal 同时使用：goal 会写入 state.json 的 config.user_request
 
     # --check 不需要 goal（仅警告）
     # （不阻塞，仅记录）
@@ -229,7 +238,7 @@ def validate_args(args: argparse.Namespace) -> List[str]:
 def resolve_goal(args: argparse.Namespace) -> Optional[str]:
     """从多种输入方式中解析最终的需求描述。
 
-    优先级: 位置参数 goal > --requirement > None
+    优先级: 位置参数 goal > --goal / --requirement > None
 
     Args:
         args: 解析后的 argparse 命名空间
@@ -237,13 +246,13 @@ def resolve_goal(args: argparse.Namespace) -> Optional[str]:
     Returns:
         需求描述字符串；无需求时为 None
     """
-    return args.goal or args.requirement
+    return args.goal or getattr(args, "goal_option", None) or args.requirement
 
 
 def resolve_mode(args: argparse.Namespace) -> str:
     """从多种输入方式中解析最终的运行模式。
 
-    优先级: --mode > --safe/--unsafe/--interactive > 默认 "auto"
+    优先级: --mode > --safe/--auto/--unsafe/--interactive > 默认 "auto"
 
     Args:
         args: 解析后的 argparse 命名空间
@@ -255,6 +264,8 @@ def resolve_mode(args: argparse.Namespace) -> str:
         return args.mode
     if args.safe:
         return "safe"
+    if args.auto:
+        return "auto"
     if args.unsafe:
         return "unsafe"
     if args.interactive:

@@ -38,6 +38,10 @@ logger = logging.getLogger("loop_hermes.state_machine")
 # 僵尸锁清理阈值（秒）
 LOCK_ZOMBIE_TIMEOUT = 300
 
+# 写锁等待上限（秒）与重试间隔；写操作本身很快，碰撞时应短暂等待
+LOCK_ACQUIRE_TIMEOUT = 5.0
+LOCK_RETRY_INTERVAL = 0.05
+
 # 当前支持的 schema_version
 SUPPORTED_SCHEMA_VERSION = 1
 
@@ -371,8 +375,9 @@ def _init_artifact_paths(state: dict, base: Path) -> None:
 def acquire_lock(state_dir: str) -> bool:
     """获取 state.json 写入锁。
 
-    线程/进程安全：通过文件存在性 + PID 记录实现简单的互斥。
-    自动清理僵尸锁（超过 LOCK_ZOMBIE_TIMEOUT 秒的过期锁）。
+    通过 ``O_CREAT | O_EXCL`` 原子创建锁文件实现进程间互斥，并写入
+    当前 PID。创建失败时若锁文件已超过 LOCK_ZOMBIE_TIMEOUT 秒则视为
+    僵尸锁并清理后重试一次。
 
     Args:
         state_dir: state.json 所在目录路径
@@ -383,23 +388,44 @@ def acquire_lock(state_dir: str) -> bool:
     lock_file = Path(state_dir) / ".lock"
     lock_file.parent.mkdir(parents=True, exist_ok=True)
 
-    if lock_file.exists():
+    for _ in range(2):
         try:
-            age = time.time() - lock_file.stat().st_mtime
+            fd = os.open(
+                str(lock_file),
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+                0o644,
+            )
+        except FileExistsError:
+            try:
+                age = time.time() - lock_file.stat().st_mtime
+            except OSError:
+                return False
             if age > LOCK_ZOMBIE_TIMEOUT:
                 logger.warning("检测到僵尸锁（%d 秒），自动清理", int(age))
-                lock_file.unlink()
-            else:
-                return False
+                try:
+                    lock_file.unlink()
+                except OSError:
+                    return False
+                continue
+            return False
         except OSError:
             return False
 
-    try:
-        lock_file.write_text(str(os.getpid()), encoding="utf-8")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(str(os.getpid()))
+                f.flush()
+                os.fsync(f.fileno())
+        except OSError:
+            try:
+                lock_file.unlink()
+            except OSError:
+                pass
+            logger.error("无法写入锁文件 %s", lock_file)
+            return False
         return True
-    except OSError:
-        logger.error("无法创建锁文件 %s", lock_file)
-        return False
+
+    return False
 
 
 def release_lock(state_dir: str) -> None:
@@ -482,6 +508,28 @@ def atomic_write_state(state: dict, state_dir: str) -> None:
     base = Path(state_dir)
     base.mkdir(parents=True, exist_ok=True)
 
+    # 第 0 层：获取写锁（进程间互斥，失败时短暂重试）
+    acquired = acquire_lock(str(base))
+    if not acquired:
+        deadline = time.time() + LOCK_ACQUIRE_TIMEOUT
+        while time.time() < deadline:
+            time.sleep(LOCK_RETRY_INTERVAL)
+            if acquire_lock(str(base)):
+                acquired = True
+                break
+    if not acquired:
+        raise OSError(
+            f"无法获取 state.json 写入锁（可能被其他进程持有）: {base / '.lock'}"
+        )
+
+    try:
+        _atomic_write_state_locked(state, base)
+    finally:
+        release_lock(str(base))
+
+
+def _atomic_write_state_locked(state: dict, base: Path) -> None:
+    """在已持有写锁的情况下执行 state.json 原子写入。"""
     # 第 1 层：Schema 校验（Default-FAIL）
     validate_state(state)
 

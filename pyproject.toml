@@ -77,26 +77,6 @@ warn_return_any = true
 show_error_codes = true
 ignore_missing_imports = true
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = ["test_*.py"]
-python_classes = ["Test*"]
-python_functions = ["test_*"]
-addopts = [
-    "-v",
-    "--strict-markers",
-    "--tb=short",
-    "--cov=loop_hermes",
-    "--cov-report=term-missing",
-    "-p", "no:warnings",
-]
-markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "integration: marks tests as integration tests",
-    "unit: marks tests as unit tests",
-]
-timeout = 30
-
 [tool.coverage.run]
 source = ["loop_hermes"]
 omit = ["tests/*", "loop_hermes/cli.py"]

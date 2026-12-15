@@ -8,6 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from loop_hermes.state_machine import (
@@ -260,3 +262,41 @@ class TestStateChecks:
             state_dir.mkdir(parents=True)
             (state_dir / "state.json").write_text("{}")
             assert state_exists(str(state_dir))
+
+
+class TestLockedAtomicWrite:
+    def test_atomic_write_releases_lock(self):
+        """原子写入期间获取锁，结束后释放。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            state = json.loads(json.dumps(DEFAULT_STATE_TEMPLATE))
+            atomic_write_state(state, str(state_dir))
+            assert not (state_dir / ".lock").exists()
+
+    def test_atomic_write_fails_when_lock_held(self, monkeypatch):
+        """写锁被占用时不会静默覆盖（短暂重试后抛 OSError）。"""
+        import loop_hermes.state_machine as sm
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            state_dir.mkdir(parents=True)
+            assert acquire_lock(str(state_dir))
+            monkeypatch.setattr(sm, "LOCK_ACQUIRE_TIMEOUT", 0.05)
+            state = json.loads(json.dumps(DEFAULT_STATE_TEMPLATE))
+            try:
+                with pytest.raises(OSError):
+                    atomic_write_state(state, str(state_dir))
+                assert not (state_dir / "state.json").exists()
+            finally:
+                release_lock(str(state_dir))
+
+    def test_stale_lock_is_reclaimed(self):
+        """超过僵尸锁超时的旧锁文件可被清理并重新获取。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            lock = state_dir / ".lock"
+            lock.write_text("999999", encoding="utf-8")
+            old = time.time() - 1000
+            os.utime(lock, (old, old))
+            assert acquire_lock(str(state_dir))
+            release_lock(str(state_dir))
